@@ -13,6 +13,15 @@ import { text, type BarNumPermission } from "./combatHelpers.js";
 // Roll20 grid cells are 70px by default.
 const CELL = 70;
 
+// Roll20's own layer names. The token layer is "objects": "tokens" is what the UI calls it,
+// but Roll20 rejects it as a layer value, and a graphic created with it gets no layer at all,
+// so it is drawn nowhere, not even for the GM.
+const TOKEN_LAYERS = ["objects", "gmlayer", "map"] as const;
+type TokenLayer = (typeof TOKEN_LAYERS)[number];
+const layerParam = z.enum(TOKEN_LAYERS).default("objects").describe(
+  "Layer to create the token on: 'objects' (the token layer, default), 'gmlayer' (hidden from players until moved), or 'map'.",
+);
+
 interface CreateTokenArgs {
   name: string;
   hp: number;
@@ -23,6 +32,7 @@ interface CreateTokenArgs {
   gridY?: number;
   controlledBy?: string;
   bar1NumPermission?: BarNumPermission;
+  layer?: TokenLayer;
 }
 
 // One implementation behind all three tools — they differ only in what they report
@@ -36,7 +46,7 @@ async function createTokenAt(a: CreateTokenArgs): Promise<{ id: string; max: num
     pageId: activePage,
     imgsrc: a.imageUrl ?? "",
     name: a.name,
-    layer: "tokens",
+    layer: a.layer ?? "objects",
     left: (a.gridX ?? 1) * CELL,
     top: (a.gridY ?? 1) * CELL,
     width: CELL,
@@ -107,10 +117,11 @@ export function registerTokenTools(server: McpServer): void {
       pageId: z.string().optional(),
       gridX: z.number().optional(),
       gridY: z.number().optional(),
+      layer: layerParam,
     },
-    async ({ name, hp, ac, imageUrl, showHpNumbersToPlayers, pageId, gridX = 1, gridY = 1 }) => {
+    async ({ name, hp, ac, imageUrl, showHpNumbersToPlayers, pageId, gridX = 1, gridY = 1, layer }) => {
       const { id } = await createTokenAt({
-        name, hp, imageUrl, pageId, gridX, gridY,
+        name, hp, imageUrl, pageId, gridX, gridY, layer,
         bar1NumPermission: showHpNumbersToPlayers ? "everyone" : undefined,
       });
       // `ac` used to be accepted and silently dropped. It still isn't written anywhere
@@ -132,10 +143,11 @@ export function registerTokenTools(server: McpServer): void {
       pageId: z.string().optional(),
       gridX: z.number().optional(),
       gridY: z.number().optional(),
+      layer: layerParam,
     },
-    async ({ monsterName, hp, ac, cr, imageUrl, showHpNumbersToPlayers, pageId, gridX = 1, gridY = 1 }) => {
+    async ({ monsterName, hp, ac, cr, imageUrl, showHpNumbersToPlayers, pageId, gridX = 1, gridY = 1, layer }) => {
       const { id } = await createTokenAt({
-        name: monsterName, hp, imageUrl, pageId, gridX, gridY,
+        name: monsterName, hp, imageUrl, pageId, gridX, gridY, layer,
         bar1NumPermission: showHpNumbersToPlayers ? "everyone" : undefined,
       });
       const extras = [ac ? `AC ${ac}` : "", cr ? `CR ${cr}` : ""].filter(Boolean).join(", ");
