@@ -160,18 +160,18 @@ Object methods: `.get(prop)`, `.set(prop|obj)`, `.setWithWorker(...)`, `.remove(
 `getActiveCharacterId()` · `setDefaultTokenForCharacter(char,token)` · `onSheetWorkerCompleted()`.
 Persistent storage: the global **`state`** object (survives sandbox restarts).
 
-**Documented but unused here (both sandbox versions):**
+**Documented, and little or not used here (both sandbox versions):**
 - **`setAttrs(charId, {name: value})`** — writes attributes and **defaults to `setWithWorker`**
   (`options.silent` opts out), handles `_max` suffixes and `repeating_…_$n` names. Sheet workers
   firing is exactly what the `rollbase` scaffolding and the `<ability>_mod` derivation in
   `createCharacter` exist to work around (#206).
-  **Status: instrumented; first live result below (arm 2 positive, arm 1 inconclusive).** `ACTIONS["setAttrs"]` (in `ai-relay.js`,
-  unreleased — ships with the next relay roll-up, the spike probes for it rather than gating on a
-  version) performs the write and reports back what `onSheetWorkerCompleted` said —
+  **Status: shipped (v2.2.2), opt-in; first live result below (arm 2 positive, arm 1 inconclusive).** `ACTIONS["setAttrs"]` (in `ai-relay.js`;
+  the spike probes for it rather than gating on a version) performs the write and reports back what `onSheetWorkerCompleted` said —
   `workersExecuted: true|false`, or `null` when the sandbox never told us (no hook, a silent write, or the queue did not drain).
-  A `null` is **not** evidence that workers did not run. Nothing in either server calls it yet:
-  `setCharacterAttributes` and `createCharacter` still use `createObj("attribute")` plus the two
-  hand-built workarounds, because rerouting them depends on an answer nobody has measured.
+  A `null` is **not** evidence that workers did not run. `set_repeating_row` and
+  `set_character_attribute` call it when passed `withWorker: true`. Their plain writes
+  (`setCharacterAttributes`) and `createCharacter` still use `createObj("attribute")` plus the two
+  hand-built workarounds; arm 1 needs its non-Beacon run before `createCharacter` can be rerouted.
   Values pass through `stripUndef`, which drops `null` as well as `undefined`/`NaN` — so the
   action **cannot clear an attribute**; pass `""` to blank one.
   **Run the spike:** `npx tsx src/recon/setattrs-spike.ts` against a live campaign whose relay
