@@ -105,7 +105,7 @@ Deep dives: `docs/decisions.md`, `docs/roll20-api-coverage.md`, `docs/roll20-rea
 `docs/choreography.md`, `docs/security.md`, `docs/build-and-test-plan.md`. (The DDB protocol docs
 moved to beyond-mcp with the code.)
 
-## Project-wide gotchas (these have bitten us — heed them)
+## Project-wide gotchas
 
 - **Never write `undefined`/`NaN` to a token.** `t.set()` with an undefined/NaN value
   async-crashes the *entire* Mod sandbox (looks like a timeout/congestion). **Every object-form
@@ -196,10 +196,9 @@ moved to beyond-mcp with the code.)
   `name`/`description`/`npc_options-flag: 0`. Legendary actions live in a parallel
   `repeating_npcaction-l_` section with the same schema. **Never read a field containing literal
   `@{`/`[[` (e.g. `rollbase`) back through the relay's `getCharacterAttributes`**
-  — Roll20's chat pipeline live-evaluates it on echo. **The old writeResult entity-escape did NOT
-  prevent this**, whatever this file used to say: Roll20 decodes `&#91;` back to `[` before it
-  scans for inline rolls, so the escape was undone in transit and one such read disabled the whole
-  sandbox — seen live on relay 2.6.2 with every escape in place, three separate times. Relay
+  — Roll20's chat pipeline live-evaluates it on echo. **Entity-escaping does not
+  prevent this:** Roll20 decodes `&#91;` back to `[` before it scans for inline rolls, so the escape
+  is undone in transit and one such read disables the whole sandbox. Relay
   ≥ 2.7.0 percent-encodes the ENTIRE payload under an `AIBRIDGE_RESULT_ENC:` marker instead, which
   is structurally incapable of carrying `[[`/`@{`/`%{`/`&{` (`encodeURIComponent` turns `{` into
   `%7B`, `[` into `%5B`, `&` into `%26`); `parseAibridge` decodes it and still accepts the legacy
@@ -209,19 +208,15 @@ moved to beyond-mcp with the code.)
   (`src/bridge/attributes.ts`) — no relay, no chat, so `rollbase`-style values come back as plain
   strings and are safe to read. `get_character_attribute` and `resolve_aoe`'s save bonuses read the
   same way (#255). A failed read throws `AttributeReadError`; there is deliberately no fallback to
-  the relay's `getCharacterAttributes`, which no tool calls any more. The CDP dump scripts this note used
-  to cite are DELETED (#224): they drove an ambient logged-in tab and imported `playwright`.
+  the relay's `getCharacterAttributes`, which no tool calls.
 - **Ability-score `_mod` attributes don't auto-derive either**, for the same sheet-worker-never-
   fires-on-the-API reason. `createCharacter`'s relay action now derives `<ability>_mod` from the
   raw score at creation time (an explicitly-passed `_mod` is left untouched) — see
-  `ACTIONS["createCharacter"]` in `ai-relay.js`. **Both this and the `rollbase` scaffolding above are under
-  test (#206):** Roll20 documents a `setAttrs` that defaults to `setWithWorker`, which may make the
-  sheet derive these itself. `ACTIONS["setAttrs"]` (unreleased until the next relay roll-up) is the instrument; run
-  `npx tsx src/recon/setattrs-spike.ts` live and record the result in
-  `docs/roll20-api-coverage.md`. **First live result (2026-09-27, ogl5e/Beacon):** the npcaction
-  arm is POSITIVE — `setAttrs` made the sheet generate `rollbase` and the companions itself; the
-  `_mod` arm is INCONCLUSIVE on a Beacon sheet and needs a non-Beacon re-run. Nothing calls it yet
-  and both workarounds stay until a follow-up reroutes the writes.
+  `ACTIONS["createCharacter"]` in `ai-relay.js`. **`withWorker: true` on `set_repeating_row` /
+  `set_character_attribute` writes through Roll20's `setAttrs`, which can fire the sheet's workers**
+  so the sheet derives fields itself. It is opt-in: plain writes and `createCharacter` don't use it,
+  so keep both workarounds. What it has been shown to derive, and on which sheets, is in
+  `docs/roll20-api-coverage.md` → `setAttrs` (#206).
 - **An empty game has no Mod.** Roll20 parks the sandbox soon after the last player connection
   leaves, so a relay command lands in `/chat` and is never answered (`RtModSilentError`). Direct RTDB
   reads and writes still work, so a live connection with a silent Mod usually means nobody is in the
@@ -298,10 +293,8 @@ vision/wall tooling is maps-only.)
 **Map gotchas:**
 - **Wall color:** `auto_place_dl_walls` and `place_polyline_walls` default `strokeColor` to blue
   `#0044FF` (project convention: blue walls, cyan windows (#00FFFF)); the relay's wall creators
-  default to it too. They used to default to yellow `#FFFF00` — the source of yellow walls (#207);
-  a yellow wall now is a regression, not a missed argument.
-- **`pathv2` x/y is the bbox CENTER of its points, not the first vertex.** This line used to say the
-  opposite. `createWalls` centres its 2-point walls, and those lined up with the art by eye on cos-test
+  default to it too. A yellow (`#FFFF00`) wall is a regression (#207), not a missed argument.
+- **`pathv2` x/y is the bbox CENTER of its points, not the first vertex.** `createWalls` centres its 2-point walls, and those lined up with the art by eye on cos-test
   (2026-11-06, `replace_page_walls` restore). Polylines from `createPolylines` are not covered by that.
 - **Upload dedup:** `upload_and_place` reuses a stale art-library asset by filename — use a unique
   filename.
@@ -447,9 +440,9 @@ hand-synced table copies.)
   `roll_initiative npcOnly=true`; adjust one entry with `update_turn_order`; insert round markers with
   `inject_round_marker` (needs `formula:"+1"`). The only wholesale wipe is `clear_turn_order`
   (between encounters); `setTurnOrder` is also reachable via `batch_exec` — don't pass it wholesale.
-  (Both `setTurnOrder` paths are now ONE implementation in `runBatchOp`. They used to be two copies
-  that had drifted on the argument name — `entries` vs `turnorder` — so a `batch_exec` setTurnOrder
-  wrote `[]` and erased every player's initiative while reporting `ok:true`. Never re-fork them;
+  (Both `setTurnOrder` paths share ONE implementation in `runBatchOp`. Keep it that way: two copies
+  drift (on the argument name, `entries` vs `turnorder`), and a drifted `batch_exec` setTurnOrder
+  writes `[]`, erasing every player's initiative while reporting `ok:true`.
   `test/relay-actions.test.ts` pins both paths.)
 - **PC initiative is read-only** — players roll their own. That is a 5e table rule: `set_initiatives`
   (#246) writes caller-supplied totals for any token, for systems whose engine rolls outside Roll20.
