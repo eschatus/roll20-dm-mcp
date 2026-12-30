@@ -8,7 +8,7 @@ import { promisify } from "util";
 import * as roll20 from "../bridge/roll20.js";
 import { rtCreatePage } from "../bridge/roll20-rt.js";
 import { prepareImage, analyzeImageTwoPass, detectGridByAutocorrelation, processWalls, HoughCandidate, Wall as VisionWall } from "./vision.js";
-import { ASSET_BASE } from "./maps.js";
+import { confineToAssets } from "./maps.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -66,9 +66,11 @@ export function registerBatchTools(server: McpServer): void {
     },
     async ({ folderPath, pageNamePrefix, wallMode, skipExisting, reuseExisting, dryRun, fileFilter, excludeFilter, sampleSize }) => {
       // Confine to asset base
-      const absFolder = path.resolve(ASSET_BASE, folderPath);
-      if (absFolder !== ASSET_BASE && !absFolder.startsWith(ASSET_BASE + path.sep)) {
-        return { content: [{ type: "text", text: JSON.stringify({ error: `Folder escapes asset base: ${absFolder}` }) }] };
+      let absFolder: string;
+      try {
+        absFolder = confineToAssets(folderPath);
+      } catch (err) {
+        return { content: [{ type: "text", text: JSON.stringify({ error: (err as Error).message }) }] };
       }
 
       let entries: string[];
@@ -135,6 +137,7 @@ export function registerBatchTools(server: McpServer): void {
         try {
           // ── 1. CV: FFT grid detection + Hough wall candidates ──────────────────
           writeProgress(filename, "cv-analysis");
+          confineToAssets(imagePath); // the folder is confined, but a file in it may be a link
           const cv = await runCV(imagePath);
           const { w: origW, h: origH } = parseDimension(cv.imageDimensions);
 

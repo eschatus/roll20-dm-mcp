@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { readFileSync, statSync } from "fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "fs";
 import path from "path";
 import * as roll20 from "../bridge/roll20.js";
 import { rtCreatePage } from "../bridge/roll20-rt.js";
@@ -22,14 +22,23 @@ const IMAGE_EXT_MEDIA: Record<string, string> = {
   ".webp": "image/webp",
 };
 
+const isInside = (base: string, p: string) => p === base || p.startsWith(base + path.sep);
+
+// Resolve `inputPath` against ASSET_BASE and refuse one that leaves it, by `..`, by an absolute path,
+// or through a symlink/junction. The base is resolved too, so a linked asset dir itself is fine.
+export function confineToAssets(inputPath: string): string {
+  const abs = path.resolve(ASSET_BASE, inputPath);
+  if (!isInside(ASSET_BASE, abs) || (existsSync(abs) && !isInside(realpathSync(ASSET_BASE), realpathSync(abs)))) {
+    throw new Error(`Path escapes the asset directory (${ASSET_BASE}): ${inputPath}`);
+  }
+  return abs;
+}
+
 // Resolve `inputPath` and ensure it stays inside ASSET_BASE, is an allowed image
 // type, and is within the size cap. Returns the absolute path + media type, or
 // throws a clear error on any violation.
 export function resolveConfinedImage(inputPath: string): { abs: string; mediaType: string; size: number } {
-  const abs = path.resolve(ASSET_BASE, inputPath);
-  if (abs !== ASSET_BASE && !abs.startsWith(ASSET_BASE + path.sep)) {
-    throw new Error(`Path escapes the asset directory (${ASSET_BASE}): ${inputPath}`);
-  }
+  const abs = confineToAssets(inputPath);
   const ext = path.extname(abs).toLowerCase();
   const mediaType = IMAGE_EXT_MEDIA[ext];
   if (!mediaType) {
