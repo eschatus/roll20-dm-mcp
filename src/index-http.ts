@@ -7,13 +7,11 @@ import "dotenv/config";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
-
 import { buildCombatServer } from "./server-combat.js";
 import { onRtdbEvent, startRtdbSubscriptions } from "./bridge/roll20-rt.js";
 import { startWatchdog } from "./bridge/sandbox-watchdog.js";
 import { handleHealth } from "./http-health.js";
+import { createMcpHandler } from "./http-mcp.js";
 
 // Long-running HTTP MCP server. One process owns the shared RT connection (the
 // src/bridge/roll20-rt.ts singletons) and serves multiple clients — the gem and
@@ -28,7 +26,6 @@ import { handleHealth } from "./http-health.js";
 
 const PORT = Number(process.env.ROLL20_HTTP_PORT) || 39200;
 const HOST = process.env.ROLL20_HTTP_HOST || "127.0.0.1";
-const MAX_BODY_BYTES = 8 * 1024 * 1024;
 
 // Shared-secret bearer token. Auto-generated on first run if not set.
 function bootstrapToken(): string {
@@ -108,32 +105,11 @@ function isAuthorized(req: IncomingMessage): boolean {
   return timingSafeEqual(presented, AUTH_TOKEN_BUF);
 }
 
-const transports: Record<string, StreamableHTTPServerTransport> = {};
-
-function readJsonBody(req: IncomingMessage): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    let data = "";
-    let aborted = false;
-    req.on("data", (chunk) => {
-      data += chunk;
-      if (data.length > MAX_BODY_BYTES) {
-        aborted = true;
-        reject(new Error("Request body too large"));
-        req.destroy();
-      }
-    });
-    req.on("end", () => {
-      if (aborted) return;
-      if (!data) return resolve(undefined);
-      try {
-        resolve(JSON.parse(data));
-      } catch (e) {
-        reject(e);
-      }
-    });
-    req.on("error", reject);
-  });
-}
+const mcp = createMcpHandler({
+  buildServer: buildCombatServer,
+  allowedHosts: ALLOWED_HOSTS,
+  allowedOrigins: ALLOWED_ORIGINS,
+});
 
 const httpServer = http.createServer(async (req, res) => {
   if (!req.url) { res.writeHead(404).end("Not found"); return; }
@@ -192,68 +168,7 @@ const httpServer = http.createServer(async (req, res) => {
     return;
   }
 
-  const sessionId = req.headers["mcp-session-id"] as string | undefined;
-
-  try {
-    if (req.method === "POST") {
-      const body = await readJsonBody(req);
-      let transport = sessionId ? transports[sessionId] : undefined;
-
-      if (!transport) {
-        if (!isInitializeRequest(body)) {
-          res.writeHead(400, { "Content-Type": "application/json" }).end(
-            JSON.stringify({
-              jsonrpc: "2.0",
-              error: { code: -32000, message: "Bad Request: no valid session ID provided" },
-              id: null,
-            }),
-          );
-          return;
-        }
-
-        // New session — create transport + a fresh server bound to it.
-        const newTransport = new StreamableHTTPServerTransport({
-          sessionIdGenerator: () => randomUUID(),
-          enableDnsRebindingProtection: true,
-          allowedHosts: ALLOWED_HOSTS,
-          allowedOrigins: ALLOWED_ORIGINS,
-          onsessioninitialized: (sid) => {
-            transports[sid] = newTransport;
-          },
-        });
-        newTransport.onclose = () => {
-          if (newTransport.sessionId) delete transports[newTransport.sessionId];
-        };
-
-        const server = buildCombatServer();
-        await server.connect(newTransport);
-        transport = newTransport;
-      }
-
-      await transport.handleRequest(req, res, body);
-    } else if (req.method === "GET" || req.method === "DELETE") {
-      // GET = open the server→client SSE stream; DELETE = terminate session.
-      const transport = sessionId ? transports[sessionId] : undefined;
-      if (!transport) {
-        res.writeHead(400).end("Invalid or missing session ID");
-        return;
-      }
-      await transport.handleRequest(req, res);
-    } else {
-      res.writeHead(405).end("Method not allowed");
-    }
-  } catch (err) {
-    console.error("[roll20-dm http] request error:", err);
-    if (!res.headersSent) {
-      res.writeHead(500, { "Content-Type": "application/json" }).end(
-        JSON.stringify({
-          jsonrpc: "2.0",
-          error: { code: -32603, message: "Internal server error" },
-          id: null,
-        }),
-      );
-    }
-  }
+  await mcp.handle(req, res);
 });
 
 httpServer.listen(PORT, HOST, () => {

@@ -226,6 +226,10 @@ moved to beyond-mcp with the code.)
   leaves, so a relay command lands in `/chat` and is never answered (`RtModSilentError`). Direct RTDB
   reads and writes still work, so a live connection with a silent Mod usually means nobody is in the
   game, not a broken relay or token.
+- **An MCP session outlives its client unless something evicts it (#300).** The SDK's `Client.close()`
+  sends no DELETE, and each session holds a whole `McpServer` (~5 MB), which ran the combat server out
+  of heap. `src/http-mcp.ts` closes a session after 4 h with **no open response**. Never key that on
+  "no recent request": the gem connects once, holds a GET stream, and cannot recover a lost session.
 - **When the sandbox dies, read the Mod console callstack FIRST.** Both crash classes above (an
   `undefined`/`NaN` value reaching `t.set()`, and `@{`/`[[` echoed back through chat) presented as
   nothing but a dead sandbox, and cost days each. That is no longer the only symptom available: on
@@ -237,6 +241,7 @@ moved to beyond-mcp with the code.)
 
 ```
 src/index-http.ts        roll20-dm HTTP server bootstrap (auth, /mcp, /events SSE)
+src/http-mcp.ts          /mcp sessions: creation, lookup, eviction of abandoned ones
 src/server-combat.ts     registers the roll20-dm toolset
 src/index-maps.ts        roll20-dm-maps stdio server (registers the map toolset)
 src/tools/               MCP tools (one register*Tools fn per file)
