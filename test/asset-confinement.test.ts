@@ -76,6 +76,20 @@ describe("analyze_battlemap saves beside the image it read (#296)", () => {
 });
 
 describe("a link inside the asset dir does not lead out of it (#298)", () => {
+  it.each(["existing", "missing"])("analyze_battlemap refuses to save through a link to an %s target", async (kind) => {
+    const target = path.join(outside, `${kind}-target`);
+    if (kind === "existing") fs.mkdirSync(target);
+    const link = path.join(assets, "map.analysis.json");
+    fs.symlinkSync(target, link, "junction");
+    try {
+      const out = await analyze("map.png");
+      expect(out.savedTo).toBeNull();
+      expect(out.saveError).toMatch(kind === "existing" ? /escapes the asset directory/i : /ENOENT/);
+      expect(fs.existsSync(target)).toBe(kind === "existing");
+    } finally {
+      fs.unlinkSync(link);
+    }
+  });
   it("import_map_file refuses", async () => {
     await expect(call("import_map_file", { imagePath: "link/secret.png" })).rejects.toThrow(/escapes the asset directory/i);
   });

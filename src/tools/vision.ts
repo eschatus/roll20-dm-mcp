@@ -5,7 +5,7 @@ import * as path from "path";
 import sharp from "sharp";
 import Anthropic from "@anthropic-ai/sdk";
 import * as roll20 from "../bridge/roll20.js";
-import { resolveConfinedImage } from "./maps.js";
+import { confineToAssets, resolveConfinedImage } from "./maps.js";
 import { fail } from "./combatHelpers.js";
 import {
   OPENING_COLORS, placeOpenings, planFromPriorOpening, priorOpeningSchema, readOpenings, rollBackOpenings,
@@ -898,6 +898,7 @@ export function registerVisionTools(server: McpServer): void {
           windows: analysis.windows,
           secretDoors: analysis.secretDoors,
         };
+        confineToAssets(savePath); // a link may already sit at this name
         writeFileSync(savePath, JSON.stringify(saveData, null, 2));
       } catch (e) {
         saveError = (e as Error).message;

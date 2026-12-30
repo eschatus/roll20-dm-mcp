@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { existsSync, readFileSync, realpathSync, statSync } from "fs";
+import { lstatSync, readFileSync, realpathSync, statSync } from "fs";
 import path from "path";
 import * as roll20 from "../bridge/roll20.js";
 import { rtCreatePage } from "../bridge/roll20-rt.js";
@@ -25,10 +25,11 @@ const IMAGE_EXT_MEDIA: Record<string, string> = {
 const isInside = (base: string, p: string) => p === base || p.startsWith(base + path.sep);
 
 // Resolve `inputPath` against ASSET_BASE and refuse one that leaves it, by `..`, by an absolute path,
-// or through a symlink/junction. The base is resolved too, so a linked asset dir itself is fine.
+// or through a symlink/junction. lstat, not existsSync: a link to a missing target must reach
+// realpathSync and throw there, or a write through it would create that target. The base is resolved too, so a linked asset dir itself is fine.
 export function confineToAssets(inputPath: string): string {
   const abs = path.resolve(ASSET_BASE, inputPath);
-  if (!isInside(ASSET_BASE, abs) || (existsSync(abs) && !isInside(realpathSync(ASSET_BASE), realpathSync(abs)))) {
+  if (!isInside(ASSET_BASE, abs) || (lstatSync(abs, { throwIfNoEntry: false }) && !isInside(realpathSync(ASSET_BASE), realpathSync(abs)))) {
     throw new Error(`Path escapes the asset directory (${ASSET_BASE}): ${inputPath}`);
   }
   return abs;
