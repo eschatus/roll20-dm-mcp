@@ -184,3 +184,33 @@ describe("create_npc_token / create_monster_token — bar1_num_permission", () =
     expect(v === undefined || v === "").toBe(true);
   });
 });
+
+// ── Layer: Roll20's token layer is "objects", not "tokens" ────────────────────
+// createTokenAt used to send layer:"tokens". Roll20 rejects that value, and the graphic is
+// created with no layer at all: it exists (list_tokens finds it) but is drawn nowhere, not
+// even for the GM. Every token these tools made was invisible until moved by hand.
+describe("create_*_token — layer", () => {
+  const layerOf = (id: string) => emu.getObj("graphic", id)!.get("layer");
+
+  it("puts an NPC token on the token layer ('objects') by default", async () => {
+    const { text } = await callTool("create_npc_token", { name: "Seen Goblin", hp: 7, pageId });
+    expect(layerOf(idFrom(text))).toBe("objects");
+  });
+
+  it("puts monster and PC tokens on 'objects' too", async () => {
+    const m = await callTool("create_monster_token", { monsterName: "Seen Bugbear", hp: 27, pageId });
+    expect(layerOf(idFrom(m.text))).toBe("objects");
+    const p = await callTool("create_pc_token", { name: "Seen Hero", hp: 30, pageId, controlledBy: "player-s" });
+    expect(layerOf(idFrom(p.text))).toBe("objects");
+  });
+
+  it("creates straight onto the GM layer when asked", async () => {
+    const { text } = await callTool("create_npc_token", { name: "Hidden Ambusher", hp: 11, pageId, layer: "gmlayer" });
+    expect(layerOf(idFrom(text))).toBe("gmlayer");
+  });
+
+  it("refuses 'tokens' rather than creating an invisible token", () => {
+    const entry = server.handlers.get("create_npc_token")!;
+    expect(() => z.object(entry.schema!).parse({ name: "Nope", hp: 1, layer: "tokens" })).toThrow();
+  });
+});
