@@ -262,17 +262,14 @@ OS user, so an unconstrained path read is an exfiltration primitive.
 
 **Mitigations:**
 - **Asset-dir confinement.** `resolveConfinedImage` (`src/tools/maps.ts`) resolves the path against
-  `ASSET_BASE` (`ROLL20_ASSET_DIR`, default `./data/maps`) and rejects anything escaping it, requires an
+  `ASSET_BASE` (`ROLL20_ASSET_DIR`, default `./data/maps`) and rejects anything escaping it, through a
+  symlink or junction included, requires an
   allowlisted image extension (`.png/.jpg/.jpeg/.gif/.webp`), and caps size at 32 MB. `batch_import_maps`
   applies the same containment to its folder argument, and `upload_image` routes through it before
   handing anything to `uploadArt`.
+- **One write.** `analyze_battlemap` saves `<image>.analysis.json` beside the image it read, at a path
+  derived from the confined one, and reports it as `savedTo` (or `saveError`).
 - Files are **read, never executed**. There is no shell exec anywhere in the tool layer.
-
-**Known gap (deliberate, worth knowing):** `analyze_battlemap` (`src/tools/vision.ts`) calls
-`prepareImage(imagePath, …)` → `readFileSync(imagePath)` **without** `resolveConfinedImage`. It will read
-any path the caller supplies and base64 it to the Anthropic API. It is the one file-reading tool not
-behind `ASSET_BASE`. Confining it would close the gap; until then, treat `analyze_battlemap` as
-equivalent in reach to a general file read.
 
 **Recommended:** in a high-risk environment, run the maps server as a dedicated OS user with access to
 nothing but the asset dir.
@@ -302,7 +299,7 @@ on an image you would not send to a third-party API.
 
 **Mitigations:**
 - No `eval`, no shell exec, and no dynamic code loading anywhere in the tool layer or the relay (§4, §7).
-- File reads are confined to the asset dir with one documented exception (§8).
+- Reads of caller-supplied paths are confined to the asset dir (§8).
 - Registry files (`data/campaigns.json`, `characters.json`, `active-campaign.json`) are written
   atomically (temp-then-rename), so a crash mid-write cannot leave a torn registry.
 - `data/` is gitignored in its entirety and holds live credentials — **never commit it**.

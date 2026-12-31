@@ -5,7 +5,7 @@ import * as path from "path";
 import sharp from "sharp";
 import Anthropic from "@anthropic-ai/sdk";
 import * as roll20 from "../bridge/roll20.js";
-import { resolveConfinedImage } from "./maps.js";
+import { confineToAssets, resolveConfinedImage } from "./maps.js";
 import { fail } from "./combatHelpers.js";
 import {
   OPENING_COLORS, placeOpenings, planFromPriorOpening, priorOpeningSchema, readOpenings, rollBackOpenings,
@@ -69,6 +69,8 @@ interface Room {
 }
 
 export interface ImageInfo {
+  /** The confined absolute path that was read. Derive any sibling path from this, never from the caller's input. */
+  absPath: string;
   buffer: Buffer;
   mediaType: "image/png" | "image/jpeg";
   widthPx: number;
@@ -237,7 +239,7 @@ export async function prepareImage(imagePath: string, maxDimPx: number): Promise
     finalH = origH;
   }
   const estimatedTokens = Math.ceil(finalW / 1092) * Math.ceil(finalH / 1092) * 1600;
-  return { buffer, mediaType, widthPx: finalW, heightPx: finalH, estimatedTokens };
+  return { absPath: abs, buffer, mediaType, widthPx: finalW, heightPx: finalH, estimatedTokens };
 }
 
 // ─── Grid overlay ─────────────────────────────────────────────────────────────
@@ -877,11 +879,12 @@ export function registerVisionTools(server: McpServer): void {
       // Two-pass
       const analysis = await analyzeImageTwoPass(info, knownGridSizePx, houghCandidates);
 
-      // Auto-save analysis to data/maps/<basename>.analysis.json alongside the image
+      // Auto-save alongside the image as <basename>.analysis.json. A failed save is reported, not
+      // thrown: the analysis is a paid model call and is still returned below.
+      const { dir, name } = path.parse(info.absPath);
+      const savePath = path.join(dir, `${name}.analysis.json`);
+      let saveError: string | undefined;
       try {
-        const basename = path.basename(imagePath, path.extname(imagePath));
-        const dir = path.dirname(imagePath);
-        const savePath = path.join(dir, `${basename}.analysis.json`);
         const saveData = {
           imageDimensions: `${info.widthPx}×${info.heightPx}px`,
           gridSizePx: analysis.gridSizePx,
@@ -895,12 +898,17 @@ export function registerVisionTools(server: McpServer): void {
           windows: analysis.windows,
           secretDoors: analysis.secretDoors,
         };
+        confineToAssets(savePath); // a link may already sit at this name
         writeFileSync(savePath, JSON.stringify(saveData, null, 2));
-      } catch (_) { /* non-fatal */ }
+      } catch (e) {
+        saveError = (e as Error).message;
+      }
 
       return {
         content: [{ type: "text", text: JSON.stringify({
           pipeline: "two-pass",
+          savedTo: saveError === undefined ? savePath : null,
+          saveError,
           imageDimensions: `${info.widthPx}×${info.heightPx}px`,
           estimatedTokens: info.estimatedTokens,
           model: VISION_MODEL,
